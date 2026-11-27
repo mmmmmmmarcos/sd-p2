@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WaterManagement · Panel de WM_Central</title>
+<script src="config.js"></script>
+<style>
+  :root {
+    --bg: #0f1720; --panel: #17212c; --borde: #263445; --texto: #e6edf3; --suave: #8b9bb0;
+    --verde: #1f9d55; --verde2: #2ecc71; --rojo: #d64545; --naranja: #e8891c; --gris: #5b6675; --azul: #3b82f6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--texto); }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+           padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--borde); }
+  header h1 { margin: 0; font-size: 1.25rem; letter-spacing: .3px; }
+  header h1 span { color: var(--suave); font-weight: 400; font-size: .95rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chip { padding: 4px 10px; border-radius: 999px; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+  .ok { background: rgba(46,204,113,.15); color: var(--verde2); }
+  .ko { background: rgba(214,69,69,.18); color: #ff8080; }
+  .av { background: rgba(232,137,28,.18); color: #ffb35c; }
+  main { padding: 18px 20px; display: grid; gap: 18px; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .col { display: grid; gap: 18px; min-width: 0; align-content: start; }
+  section { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  section h2 { margin: 0 0 12px; font-size: .9rem; color: var(--suave); text-transform: uppercase; letter-spacing: .6px; }
+  .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+  .ws { border-radius: 10px; padding: 12px 14px; color: #fff; display: flex; flex-direction: column; gap: 3px; }
+  .ws .cab { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .ws .id { font-size: 1.3rem; font-weight: 700; }
+  .ws .ubi { opacity: .9; font-size: .88rem; }
+  .ws .est { margin-top: 4px; font-weight: 700; letter-spacing: .5px; }
+  .ws .det { font-size: .84rem; opacity: .95; }
+  .ws .seg { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.25); font-size: .78rem; display: grid; gap: 2px; }
+  .ws .seg b { font-weight: 600; opacity: .85; }
+  .ws .tot { margin-top: 4px; font-size: .78rem; opacity: .85; }
+  .ws .alerta { margin-top: 4px; background: rgba(0,0,0,.28); border-radius: 6px; padding: 4px 7px; font-size: .8rem; font-weight: 600; }
+  .AVAILABLE { background: var(--verde); }
+  .WATERING { background: var(--verde2); animation: parpadeo 1s infinite; }
+  .LEAK { background: var(--rojo); }
+  .OUT_OF_SERVICE { background: var(--naranja); }
+  .DISCONNECTED { background: var(--gris); }
+  @keyframes parpadeo { 50% { background: #136b39; } }
+  .controles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  select, input { background: #0e151d; color: var(--texto); border: 1px solid var(--borde); border-radius: 6px; padding: 7px 9px; font-size: .9rem; }
+  input[type=number] { width: 90px; }
+  button { border: 0; border-radius: 6px; padding: 8px 12px; font-weight: 600; cursor: pointer; color: #fff; font-size: .88rem; }
+  .b-regar { background: var(--verde); } .b-bloq { background: var(--naranja); } .b-act { background: var(--azul); }
+  .b-rev { background: var(--rojo); } .b-sec { background: #34465a; }
+  #respuesta { font-size: .85rem; color: var(--suave); min-height: 1.2em; }
+  .mono { font-family: Consolas, monospace; font-size: .76rem; overflow: auto; white-space: pre-wrap; word-break: break-word;
+          background: #0b1118; border-radius: 6px; padding: 8px; color: #c9d4e0; }
+  #log { height: 300px; }
+  table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--borde); vertical-align: top; }
+  th { color: var(--suave); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+  .tabla-wrap { overflow: auto; max-height: 360px; }
+  .leyenda { display: flex; flex-wrap: wrap; gap: 10px; font-size: .78rem; color: var(--suave); margin-top: 10px; }
+  .leyenda i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
+  .ops { display: flex; flex-wrap: wrap; gap: 10px; }
+  .op { border: 1px solid var(--borde); border-radius: 8px; padding: 8px 12px; min-width: 150px; background: #0e151d; }
+  .op b { font-size: 1.02rem; }
+  .op .linea { font-size: .78rem; color: var(--suave); margin-top: 3px; }
+  .punto { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .on { background: var(--verde2); } .off { background: var(--gris); }
+  .vacio { color: var(--suave); font-size: .85rem; }
+  #resumen { color: var(--suave); font-size: .82rem; margin-right: 6px; }
+  .nivel { font-weight: 700; font-size: .72rem; padding: 1px 6px; border-radius: 4px; }
+  .n-INFO { color: #9fc5ff; } .n-AVISO { color: #ffb35c; background: rgba(232,137,28,.12); } .n-ERROR { color: #ff8080; background: rgba(214,69,69,.15); }
+  .lista { display: grid; gap: 6px; }
+  .item { border-left: 3px solid var(--borde); padding: 4px 8px; font-size: .82rem; }
+  .item.ERROR { border-color: var(--rojo); } .item.AVISO { border-color: var(--naranja); } .item.alerta { border-color: var(--naranja); }
+  .item small { color: var(--suave); display: block; }
+  .pista { font-size: .76rem; color: var(--suave); }
+</style>
+</head>
+<body>
+<header>
+  <h1>WM_Central <span>· WaterManagement · Panel de monitorización (Front → API_Central)</span></h1>
+  <div class="chips">
+    <span id="resumen"></span>
+    <span id="c-api" class="chip ko">API_Central…</span>
+    <span id="c-kafka" class="chip ko">Kafka</span>
+    <span id="c-registry" class="chip ko">WM_Registry</span>
+    <span id="c-clima" class="chip ko">WM_W</span>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section>
+      <h2>Estaciones de riego (WS)</h2>
+      <div id="rejilla" class="rejilla"></div>
+      <div class="leyenda">
+        <span><i style="background:var(--verde)"></i>Disponible</span>
+        <span><i style="background:var(--verde2)"></i>Regando (parpadea)</span>
+        <span><i style="background:var(--rojo)"></i>Fuga / Averiada</span>
+        <span><i style="background:var(--naranja)"></i>Out of Service (bloqueo, alerta climática o claves revocadas)</span>
+        <span><i style="background:var(--gris)"></i>Desconectada</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Órdenes de Central</h2>
+      <div class="controles">
+        <select id="selWs"><option value="ALL">TODAS las WS</option></select>
+        <input id="seg" type="number" min="1" max="3600" value="10" title="Segundos de riego"> s
+        <label title="Riega hasta que se pare con el botón Parar"><input id="inf" type="checkbox"> ∞ sin límite</label>
+        <button class="b-regar" onclick="orden('POST','riego')">Iniciar riego</button>
+        <button class="b-bloq" onclick="orden('DELETE','riego')">Parar riego</button>
+        <button class="b-bloq" onclick="orden('PUT','bloqueo')">Bloquear</button>
+        <button class="b-act" onclick="orden('DELETE','bloqueo')">Activar</button>
+        <button class="b-rev" onclick="revocar()" title="Borra la clave simétrica de la WS: queda fuera de servicio hasta que su monitor se re-autentique">Restaurar claves</button>
+      </div>
+      <div class="controles">
+        <input id="opId" placeholder="FO-06" size="8">
+        <input id="opNombre" placeholder="Nombre del operario">
+        <button class="b-sec" onclick="altaOperario()">Alta operario</button>
+        <span style="flex:1"></span>
+        <input id="token" type="password" placeholder="Token de administrador" size="22" title="Cabecera X-WM-Token (variable WM_TOKEN_ADMIN de la Central)">
+      </div>
+      <div id="respuesta"></div>
+    </section>
+
+    <section>
+      <h2>Operarios (FO)</h2>
+      <div id="operarios" class="ops"></div>
+    </section>
+
+    <section>
+      <h2>Registro de auditoría</h2>
+      <div class="controles">
+        <select id="fNivel" onchange="refrescar()">
+          <option value="">Todos los niveles</option><option value="ERROR,AVISO">Errores y avisos</option>
+          <option value="ERROR">Solo errores</option><option value="INFO">Solo INFO</option>
+        </select>
+        <input id="fActor" placeholder="Actor (WS-01, FO-02, WM_W…)" size="24" onchange="refrescar()">
+        <span class="pista">Fecha · quién · desde dónde · qué · descripción</span>
+      </div>
+      <div class="tabla-wrap">
+        <table>
+          <thead><tr><th>Fecha</th><th>Nivel</th><th>Evento</th><th>Actor</th><th>Origen (IP)</th><th>Descripción</th></tr></thead>
+          <tbody id="auditoria"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Últimos riegos (SQLite)</h2>
+      <div class="tabla-wrap">
+        <table>
+          <thead><tr><th>Fecha</th><th>WS</th><th>Operario</th><th>Seg.</th><th>Litros</th><th>Motivo</th></tr></thead>
+          <tbody id="riegos"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section>
+      <h2>Clima y alertas (WM_W)</h2>
+      <div id="alertas" class="lista"></div>
+      <div class="tabla-wrap" style="margin-top:10px">
+        <table>
+          <thead><tr><th>WS</th><th>Ciudad</th><th>Temp.</th><th>Cielo</th><th>Hace</th></tr></thead>
+          <tbody id="clima"></tbody>
+        </table>
+      </div>
+      <h2 style="margin-top:14px">Mensajes de WM_W</h2>
+      <div id="msgClima" class="lista"></div>
+    </section>
+
+    <section>
+      <h2>Errores y avisos</h2>
+      <div id="errores" class="lista"></div>
+    </section>
+
+    <section>
+      <h2>Consola de WM_Central</h2>
+      <div id="log" class="mono"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+  // URL de API_Central: config.js (servidor del Front) o ?api=... en la barra de direcciones
+  const API = (new URLSearchParams(location.search).get("api") || window.API_CENTRAL || "http://localhost:8000").replace(/\/+$/, "");
+  const NOMBRES = { AVAILABLE: "DISPONIBLE", WATERING: "REGANDO", LEAK: "FUGA / AVERIADA",
+                    OUT_OF_SERVICE: "OUT OF SERVICE", DISCONNECTED: "DESCONECTADA" };
+  const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const $ = id => document.getElementById(id);
+  let wsConocidas = "";
+  $("token").value = localStorage.getItem("wmToken") || "";
+  $("token").addEventListener("change", () => localStorage.setItem("wmToken", $("token").value.trim()));
+
+  async function get(ruta) {
+    const r = await fetch(API + ruta, { cache: "no-store" });
+    if (!r.ok) throw new Error(ruta + " -> " + r.status);
+    return r.json();
+  }
+
+  async function refrescar() {
+    let sis, ws, ops, rie, aud, err, wmw, log;
+    try {
+      const filtro = new URLSearchParams({ limite: 80 });
+      if ($("fNivel").value) filtro.set("nivel", $("fNivel").value);
+      if ($("fActor").value.trim()) filtro.set("actor", $("fActor").value.trim());
+      [sis, ws, ops, rie, aud, err, wmw, log] = await Promise.all([
+        get("/api/sistema"), get("/api/estaciones"), get("/api/operarios"), get("/api/riegos"),
+        get("/api/auditoria?" + filtro), get("/api/auditoria?limite=12&nivel=ERROR,AVISO"),
+        get("/api/auditoria?limite=10&actor=WM_W"), get("/api/log")]);
+    } catch (e) {
+      chip("c-api", "ko", "Imposible conectar con API_Central");
+      ["c-kafka", "c-registry", "c-clima"].forEach(c => chip(c, "ko", $(c).textContent.split(" ")[0] + " ?"));
+      return;
+    }
+    chip("c-api", "ok", "API_Central OK");
+    chip("c-kafka", sis.kafka ? "ok" : "ko", sis.kafka ? "Kafka OK" : "Kafka SIN CONEXIÓN");
+    chip("c-registry", sis.registry ? "ok" : "ko", sis.registry ? "WM_Registry OK" : "WM_Registry SIN CONEXIÓN");
+    chip("c-clima", sis.clima ? "ok" : "av", sis.clima ? `WM_W OK (hace ${sis.climaContactoHace} s)`
+         : (sis.climaContactoHace == null ? "WM_W sin contactar" : `WM_W sin noticias (${sis.climaContactoHace} s)`));
+
+    $("rejilla").innerHTML = ws.length === 0
+      ? '<span class="vacio">No hay estaciones registradas. Dalas de alta desde el monitor (opción R → WM_Registry).</span>'
+      : ws.map(tarjeta).join("");
+
+    const conectadas = ws.filter(e => e.activacion.autenticada).length;
+    $("resumen").textContent = `WS autenticadas: ${conectadas}/${ws.length} · Operarios conectados: ${ops.filter(o => o.conectado).length}`;
+
+    $("operarios").innerHTML = ops.length === 0 ? '<span class="vacio">No hay operarios.</span>' : ops.map(o => `
+      <div class="op">
+        <b><span class="punto ${o.conectado ? "on" : "off"}"></span>${esc(o.id)}</b>
+        <div class="linea">${esc(o.nombre || "(sin registrar en la BD)")}</div>
+        <div class="linea">${o.conectado ? "Conectado" : o.visto ? `Desconectado (hace ${o.hace} s)` : "No se ha conectado"}${o.ip ? " · " + esc(o.ip) : ""}</div>
+        <div class="linea">${o.riego ? `💧 Regando en ${esc(o.riego)}` : "Sin riego activo"}</div>
+      </div>`).join("");
+
+    const ids = ws.map(e => e.id).join(",");
+    if (ids !== wsConocidas) {
+      wsConocidas = ids;
+      const sel = $("selWs"), actual = sel.value;
+      sel.innerHTML = '<option value="ALL">TODAS las WS</option>' + ws.map(e => `<option>${esc(e.id)}</option>`).join("");
+      sel.value = ids.split(",").includes(actual) ? actual : "ALL";
+    }
+
+    const alertas = ws.filter(e => e.alerta.activa);
+    $("alertas").innerHTML = alertas.length === 0
+      ? '<span class="vacio">Sin alertas climáticas: todas las zonas son aptas para regar.</span>'
+      : alertas.map(e => `<div class="item alerta">⚠ <b>${esc(e.id)}</b> · ${esc(e.alerta.motivo)}<small>desde ${esc(e.alerta.desde)} · ${esc(NOMBRES[e.estado] || e.estado)}</small></div>`).join("");
+    $("clima").innerHTML = ws.map(e => e.clima ? `<tr><td>${esc(e.id)}</td><td>${esc(e.clima.ciudad)}</td>
+        <td>${e.clima.temperatura == null ? "–" : e.clima.temperatura + " ºC"}</td><td>${esc(e.clima.descripcion)}</td>
+        <td>${e.clima.hace == null ? "–" : e.clima.hace + " s"}</td></tr>`
+      : `<tr><td>${esc(e.id)}</td><td colspan="4" class="vacio">sin datos de WM_W</td></tr>`).join("");
+    $("msgClima").innerHTML = wmw.length === 0 ? '<span class="vacio">WM_W aún no ha notificado alertas.</span>'
+      : wmw.map(a => `<div class="item ${a.nivel}"><span class="nivel n-${a.nivel}">${esc(a.evento)}</span> ${esc(a.descripcion)}<small>${esc(a.fecha)}</small></div>`).join("");
+    $("errores").innerHTML = err.length === 0 ? '<span class="vacio">Sin errores ni avisos.</span>'
+      : err.map(a => `<div class="item ${a.nivel}"><span class="nivel n-${a.nivel}">${esc(a.evento)}</span> ${esc(a.descripcion)}<small>${esc(a.fecha)} · ${esc(a.actor)} · ${esc(a.origen)}</small></div>`).join("");
+
+    $("auditoria").innerHTML = aud.map(a => `<tr><td>${esc(a.fecha)}</td><td><span class="nivel n-${a.nivel}">${esc(a.nivel)}</span></td>
+      <td>${esc(a.evento)}</td><td>${esc(a.actor)}</td><td>${esc(a.origen)}</td><td>${esc(a.descripcion)}</td></tr>`).join("");
+    $("riegos").innerHTML = rie.historial.map(r => `<tr><td>${esc(r.fecha)}</td><td>${esc(r.ws)}</td><td>${esc(r.operario)}</td>
+      <td>${r.segundos}</td><td>${r.litros}</td><td>${esc(r.motivo)}</td></tr>`).join("");
+    $("log").textContent = log.join("\n");
+  }
+
+  function tarjeta(e) {
+    const r = e.riego;
+    const det = e.estado === "WATERING" && r && !r.pendiente
+      ? `💧 ${r.caudal} L/min · ${r.volumen} L<br>⏱ ${r.segundos}/${r.objetivo || "∞"} s · 👷 ${esc(r.operario)}`
+      : esc(e.detalle);
+    const tok = e.token.vigente ? `🔑 ${esc(e.token.huella)} <span style="opacity:.75">(${esc(e.token.emitido)})</span>`
+              : e.token.revocado ? "⛔ REVOCADO" : "— sin token";
+    const act = e.activacion.autenticada ? `✅ Autenticada · ${esc(e.activacion.ipMonitor)}` : "❌ Sin autenticar";
+    const reg = e.registro.registrada ? `✅ ${esc(e.registro.fechaAlta)}` : "❌ No registrada";
+    const clima = e.clima ? `🌡 ${esc(e.clima.ciudad)} ${e.clima.temperatura == null ? "" : e.clima.temperatura + " ºC"} · ${esc(e.clima.descripcion)}` : "🌡 sin datos";
+    return `
+      <div class="ws ${e.estado}">
+        <div class="cab"><span class="id">${esc(e.id)}</span><span class="ubi">📍 ${esc(e.ubicacion)}</span></div>
+        <div class="est">${NOMBRES[e.estado] || esc(e.estado)}</div>
+        <div class="det">${det}</div>
+        ${e.alerta.activa ? `<div class="alerta">⚠ ${esc(e.alerta.motivo)}</div>` : ""}
+        <div class="seg">
+          <div><b>Registro:</b> ${reg}</div>
+          <div><b>Activación:</b> ${act}</div>
+          <div><b>Token:</b> ${tok}</div>
+          <div><b>Clima:</b> ${clima}</div>
+        </div>
+        <div class="tot">Agua suministrada: ${e.total} L</div>
+      </div>`;
+  }
+
+  function chip(id, clase, texto) {
+    $(id).className = "chip " + clase;
+    $(id).textContent = texto;
+  }
+
+  async function llamar(metodo, ruta, cuerpo) {
+    const out = $("respuesta");
+    const token = $("token").value.trim();
+    localStorage.setItem("wmToken", token);
+    try {
+      const r = await fetch(API + ruta, {
+        method: metodo, cache: "no-store",
+        headers: { "Content-Type": "application/json", "X-WM-Token": token },
+        body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+      const d = await r.json();
+      out.textContent = r.status === 401 ? "⛔ " + d.error + " — escribe el token de administrador a la derecha."
+                      : (d.resultado || d.error || JSON.stringify(d));
+    } catch (e) {
+      out.textContent = "Imposible conectar con API_Central";
+    }
+    refrescar();
+  }
+
+  function orden(metodo, accion) {
+    const ws = encodeURIComponent($("selWs").value);
+    const cuerpo = accion === "riego" && metodo === "POST" ? { segundos: $("inf").checked ? 0 : Number($("seg").value) } : null;
+    llamar(metodo, `/api/estaciones/${ws}/${accion}`, cuerpo);
+  }
+
+  function revocar() {
+    const ws = $("selWs").value;
+    if (!confirm(`¿Revocar las claves de ${ws === "ALL" ? "TODAS las WS" : ws}? Quedará fuera de servicio hasta que su monitor se re-autentique.`)) return;
+    llamar("DELETE", `/api/estaciones/${encodeURIComponent(ws)}/clave`);
+  }
+
+  function altaOperario() {
+    const id = $("opId").value.trim();
+    if (!id) return;
+    llamar("PUT", `/api/operarios/${encodeURIComponent(id)}`, { nombre: $("opNombre").value.trim() || id });
+  }
+
+  refrescar();
+  setInterval(refrescar, 1500);
+</script>
+</body>
+</html>

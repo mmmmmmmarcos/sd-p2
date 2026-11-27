@@ -1,0 +1,7 @@
+# Ciudad de cada estacion (WS=Ciudad[,PAIS]). Se relee automaticamente al guardar este fichero.
+# * = ciudad por defecto para las WS que no aparecen.
+# SIM:<temperatura> o SIM:LLUVIA simula el clima sin consultar OpenWeather (pruebas).
+*=Alicante,ES
+WS-01=Alicante,ES
+WS-02=Madrid,ES
+WS-03=Valencia,ES

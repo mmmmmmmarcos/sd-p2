@@ -1,10 +1,12 @@
 # ---------------------------------------------------------------------------
-# PRUEBAS EN CASA: levanta la "parte cloud" (Kafka + WM_Central + SQLite) en local.
+# PRUEBAS EN CASA: levanta la "parte cloud" en local (Kafka + WM_Registry + WM_Central/API_Central + Front).
 # En la correccion esta parte esta en Railway; este fichero es solo para probar.
 #
-#   docker compose up -d --build
-#   Panel web:            http://localhost:8000
-#   Central (monitores):  host.docker.internal:8080
+#   docker compose up -d --build        (o .\wm.ps1 local)
+#   Front (panel web):    http://localhost:3000
+#   API_Central:          http://localhost:8000/api/estaciones
+#   Central (monitores):  host.docker.internal:8080   (TLS)
+#   WM_Registry:          host.docker.internal:8443   (HTTPS)
 #   Kafka (WS y FO):      host.docker.internal:9092
 # ---------------------------------------------------------------------------
 services:
@@ -22,22 +24,50 @@ services:
     volumes:
       - kafka-datos:/var/lib/kafka/data
 
+  registry:
+    build: .
+    image: wm-sd
+    container_name: cloud-registry
+    environment:
+      WM_SERVICIO: registry
+      PUERTO_REGISTRY: "8443"
+      DB_REGISTRY: /data/registry.db
+    ports:
+      - "8443:8443"
+    volumes:
+      - registry-datos:/data
+
   central:
     build: .
+    image: wm-sd
     container_name: cloud-central
     depends_on:
       - kafka
+      - registry
     environment:
       KAFKA_BROKER: kafka:29092
       PUERTO_SOCKET: "8080"
       PORT: "8000"
       DB_PATH: /data/riego_sd.db
+      WM_REGISTRY: https://registry:8443
     ports:
       - "8080:8080"
       - "8000:8000"
     volumes:
       - central-datos:/data
 
+  front:
+    build:
+      context: .
+      dockerfile: WM_Front/Dockerfile
+    container_name: cloud-front
+    environment:
+      PORT: "3000"
+      API_CENTRAL_URL: http://localhost:8000   # la usa el NAVEGADOR, por eso localhost
+    ports:
+      - "3000:3000"
+
 volumes:
   kafka-datos:
+  registry-datos:
   central-datos:

@@ -1,0 +1,14 @@
+{
+  "name": "wm-front",
+  "version": "2.0.0",
+  "description": "WaterManagement - Front web (panel de WM_Central via API_Central)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

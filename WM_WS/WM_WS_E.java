@@ -4,6 +4,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
+import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -26,6 +27,10 @@ import org.apache.kafka.clients.producer.ProducerRecord;
  *    se autentica en WM_Central.
  *  - Recibe ordenes de Central por Kafka (topic ordenes-ws) y le envia cada segundo la telemetria
  *    del riego (topic eventos-ws).
+ *  - Release 2: TODOS los mensajes con la Central van cifrados con AES-256-GCM usando la clave UNICA de su WS,
+ *    que le entrega su monitor (la obtiene al autenticarse en WM_Central). Sobre en Kafka: CIF#idWS#cifrado.
+ *    Las ordenes que no se pueden descifrar (clave antigua, manipuladas o en claro) se descartan.
+ *    Sin clave (WS sin autenticar o claves revocadas) la estacion no puede hablar con la Central.
  *  - Guarda el riego en curso en disco cada segundo: si el engine cae, al volver a arrancar
  *    envia el estado final del riego para que no se pierda nada.
  */
@@ -38,6 +43,9 @@ public class WM_WS_E {
     static volatile boolean monitorOk = false;
     static volatile String estadoCentral = "SIN_CENTRAL";
     static volatile boolean fuga = false;
+    /** Clave AES (Base64) de esta WS, recibida del monitor. null = sin clave: no se puede hablar con la Central. */
+    static volatile String clave = null;
+    static volatile long avisoSinClave = 0;
 
     // Riego en curso (protegido por LOCK). 'regando' es volatile para que el hilo del monitor pueda
     // leerlo SIN coger el LOCK: si no, cualquier retardo del temporizador (disco, consola) hacia que
@@ -49,7 +57,8 @@ public class WM_WS_E {
     static String operario = "", idRiego = "";
 
     static double caudal = 45.5;
-    static KafkaProducer<String, String> productor;
+    static volatile KafkaProducer<String, String> productor;   // null hasta que el broker sea accesible
+    static long inicioRiego;   // ms en que se abrio la valvula (protegido por LOCK)
     static File ficheroRiego, ficheroPendientes;
     static final Object LOCK_PENDIENTES = new Object();
     /** Envios asincronos: si Kafka cae no bloqueamos el temporizador ni el monitor. */
@@ -63,10 +72,20 @@ public class WM_WS_E {
             System.exit(1);
         }
         String broker = args[0];
-        String[] hp = args[1].split(":");
-        String hostMonitor = hp[0];
-        int puertoMonitor = Integer.parseInt(hp[1]);
-        if (args.length >= 3) caudal = Double.parseDouble(args[2]);
+        String hostMonitor;
+        int puertoMonitor;
+        try {
+            String[] hp = args[1].split(":");
+            hostMonitor = hp[0];
+            puertoMonitor = Integer.parseInt(hp[1].trim());
+            if (args.length >= 3) caudal = Double.parseDouble(args[2].trim());
+            if (caudal <= 0) throw new NumberFormatException("caudal <= 0");
+        } catch (RuntimeException e) {
+            System.out.println("Parametros no validos: el monitor debe ser ip:puerto y el caudal un numero positivo (L/min).");
+            System.out.println("Uso: java WM_WS_E <ip_broker:puerto> <ip_monitor:puerto> [caudal_L_min] [carpeta_datos]");
+            System.exit(1);
+            return;
+        }
         File dir = new File(args.length >= 4 ? args[3] : "datos");
         dir.mkdirs();
         ficheroRiego = new File(dir, "riego_en_curso.txt");
@@ -78,7 +97,8 @@ public class WM_WS_E {
                 + "  |  Caudal: " + caudal + " L/min");
         System.out.println("==============================================" + RST);
 
-        productor = new KafkaProducer<>(KafkaUtil.propsProductor(broker));
+        // En otro hilo: si el broker no resuelve, el engine sigue contestando a su monitor mientras reintenta
+        hilo("kafka-productor", () -> productor = KafkaUtil.crearProductor(broker, m -> log(ROJO + m)));
         recuperarRiegoInterrumpido();
 
         hilo("pendientes", () -> { while (true) { reenviarPendientes(); dormir(3000); } });
@@ -98,7 +118,7 @@ public class WM_WS_E {
                 s.setSoTimeout(5000);
                 Protocolo p = new Protocolo(s.getInputStream(), s.getOutputStream());
                 while (true) {
-                    String[] c = p.recibir().split("#", -1);   // STATUS#idWS#estadoCentral
+                    String[] c = p.recibir().split("#", -1);   // STATUS#idWS#estadoCentral#clave
                     if (idWS == null) {
                         idWS = c[1];
                         log(VERDE + NEGRITA + "ID asignado por el monitor: " + idWS);
@@ -109,6 +129,7 @@ public class WM_WS_E {
                         avisado = false;
                         log(VERDE + "Conectado a su monitor " + host + ":" + puerto);
                     }
+                    actualizarClave(c.length > 3 ? c[3] : "-");
                     cambiarEstadoCentral(c.length > 2 ? c[2] : "SIN_CENTRAL");
                     // Sin LOCK a proposito (ver comentario de 'regando'): la respuesta debe salir al instante
                     p.enviar(fuga ? "KO#FUGA" : (regando ? "OK#REGANDO" : "OK#IDLE"));
@@ -126,6 +147,20 @@ public class WM_WS_E {
         }
     }
 
+    /** Clave que llega del monitor en cada STATUS ("-" = ninguna). */
+    private static void actualizarClave(String k) {
+        String nueva = k == null || k.isEmpty() || "-".equals(k) ? null : k;
+        if (Objects.equals(nueva, clave)) return;
+        clave = nueva;
+        if (nueva != null) {
+            log(VERDE + NEGRITA + "Clave de cifrado recibida del monitor (huella " + Seguridad.huella(nueva)
+                    + "): los mensajes con WM_Central van cifrados con AES-256-GCM");
+            hilo("envio-pendientes", WM_WS_E::reenviarPendientes);   // resumenes que esperaban a tener clave
+        } else {
+            log(AMARILLO + NEGRITA + "Sin clave de cifrado: no se pueden intercambiar mensajes con WM_Central");
+        }
+    }
+
     private static void cambiarEstadoCentral(String nuevo) {
         if (nuevo.equals(estadoCentral)) return;
         String anterior = estadoCentral;
@@ -140,6 +175,18 @@ public class WM_WS_E {
                 // En otro hilo: estamos en el hilo que contesta al monitor y no debe bloquearse
                 hilo("parada-bloqueo", () -> detenerRiego("BLOQUEO_CENTRAL"));
                 break;
+            case "ALERTA_CLIMA":
+                log(AMARILLO + NEGRITA + "ALERTA CLIMATICA: " + (regando ? "el riego en curso finalizara con normalidad y despues "
+                        : "") + "la estacion queda FUERA DE SERVICIO hasta que mejore el clima");
+                break;
+            case "REVOCADA":
+                log(ROJO + NEGRITA + "WM_Central ha REVOCADO las claves de la estacion: FUERA DE SERVICIO hasta que "
+                        + "el monitor se re-autentique");
+                hilo("parada-revocacion", () -> detenerRiego("CLAVE_REVOCADA"));
+                break;
+            case "NO_AUTENTICADA":
+                log(AMARILLO + "El monitor no esta autenticado en WM_Central: no se admiten riegos");
+                break;
             default:
                 log(VERDE + ("SIN_CENTRAL".equals(anterior) ? "Conexion con WM_Central OK. " : "")
                         + "Estacion ACTIVA");
@@ -150,29 +197,83 @@ public class WM_WS_E {
 
     private static void bucleOrdenes(String broker) {
         Properties p = KafkaUtil.propsConsumidor(broker, "ws-" + idWS + "-" + UUID.randomUUID(), "latest");
+        String ultimoError = null;   // el mismo error solo se muestra una vez (si no, sale cada 3 s)
         while (true) {
             try (KafkaConsumer<String, String> c = new KafkaConsumer<>(p)) {
+                ultimoError = null;
                 c.subscribe(List.of(T_ORDENES));
                 while (true) {
                     for (ConsumerRecord<String, String> r : c.poll(Duration.ofMillis(500))) {
                         if (System.currentTimeMillis() - r.timestamp() > 15_000) continue; // orden caducada
-                        String[] o = r.value().split("#", -1);
-                        if (o.length < 2 || !(o[1].equals(idWS) || o[1].equalsIgnoreCase("ALL"))) continue;
+                        String plano = abrirOrden(r.value());
+                        if (plano == null) continue;
+                        String[] o = plano.split("#", -1);
                         try {
-                            if ("INICIAR".equals(o[0])) ordenIniciar(Integer.parseInt(o[2]), o[3], o[4]);
-                            else if ("PARAR".equals(o[0])) {
-                                log(AMARILLO + "Orden de Central: PARAR (" + o[2] + ")");
-                                detenerRiego(o[2]);
+                            switch (o[0]) {
+                                case "INICIAR":
+                                    ordenIniciar(Integer.parseInt(o[2]), o[3], o[4]);
+                                    break;
+                                case "PARAR":
+                                    log(AMARILLO + "Orden de Central: PARAR (" + o[2] + ")");
+                                    detenerRiego(o[2]);
+                                    break;
+                                case "ALERTA_CLIMA":   // mensaje de parada por clima: el riego en curso NO se corta
+                                    log(AMARILLO + NEGRITA + "Mensaje de parada de WM_Central por ALERTA CLIMATICA ("
+                                            + (o.length > 2 ? o[2] : "") + "). " + (regando
+                                            ? "El riego en curso finalizara con normalidad; despues: FUERA DE SERVICIO"
+                                            : "Estacion FUERA DE SERVICIO"));
+                                    break;
+                                case "FIN_ALERTA":
+                                    log(VERDE + NEGRITA + "WM_Central cancela la alerta climatica: la estacion se restaura");
+                                    break;
+                                default:
+                                    log(AMARILLO + "Orden desconocida ignorada: " + o[0]);
                             }
                         } catch (RuntimeException ex) {   // orden mal formada: se ignora, el consumidor sigue
-                            log(AMARILLO + "Orden ignorada (formato no valido): " + r.value());
+                            log(AMARILLO + "Orden ignorada (formato no valido): " + o[0]);
                         }
                     }
                 }
             } catch (Exception e) {
-                log(ROJO + "Error con el broker Kafka: " + e.getMessage() + ". Reintentando...");
+                if (!String.valueOf(e.getMessage()).equals(ultimoError)) {
+                    ultimoError = String.valueOf(e.getMessage());
+                    log(ROJO + "Error con el broker Kafka: " + ultimoError + ". Reintentando...");
+                }
                 dormir(3000);
             }
+        }
+    }
+
+    /**
+     * Abre una orden CIF#idWS#cifrado con la clave de esta WS. Devuelve el texto en claro o null si no es para
+     * esta WS o no se puede descifrar/verificar (en ese caso se avisa: puede ser un ataque MITM).
+     */
+    private static String abrirOrden(String valor) {
+        String[] sobre = Seguridad.partesSobre(valor);
+        if (sobre == null) {
+            String[] o = valor.split("#", -1);
+            if (o.length > 1 && idWS.equals(o[1]))
+                log(ROJO + NEGRITA + "Orden SIN CIFRAR para " + idWS + " descartada (" + o[0] + "): posible suplantacion de la Central");
+            return null;
+        }
+        if (!idWS.equals(sobre[0])) return null;   // orden para otra estacion
+        String k = clave;
+        if (k == null) {
+            log(AMARILLO + "Orden de WM_Central descartada: el engine no tiene clave de cifrado (monitor sin autenticar)");
+            return null;
+        }
+        try {
+            String plano = Seguridad.abrirSobre(k, sobre);
+            String[] o = plano.split("#", -1);
+            if (o.length < 2 || !idWS.equals(o[1])) {
+                log(ROJO + "Orden descartada: el contenido no corresponde a " + idWS);
+                return null;
+            }
+            return plano;
+        } catch (GeneralSecurityException e) {
+            log(ROJO + NEGRITA + "Orden descartada: no se puede descifrar/verificar con la clave de " + idWS
+                    + " (clave antigua o mensaje manipulado)");
+            return null;
         }
     }
 
@@ -181,10 +282,13 @@ public class WM_WS_E {
         synchronized (LOCK) {
             if (!monitorOk) motivo = "Estacion averiada (sin monitor)";
             else if (fuga) motivo = "Fuga detectada";
-            else if ("BLOQUEADA".equals(estadoCentral)) motivo = "Out of Service";
+            // No se comprueba aqui si la WS esta BLOQUEADA: quien decide es la Central, que ya lo valido antes
+            // de enviar la orden. El estadoCentral local llega por el latido con 1-2 s de retraso y, justo
+            // despues de un ACTIVAR, hacia rechazar riegos que la Central acababa de autorizar.
             else if (regando) motivo = "Ya esta regando";
             if (motivo == null) {
                 regando = true;
+                inicioRiego = System.currentTimeMillis();
                 segundos = 0;
                 volumen = 0;
                 objetivo = seg;
@@ -206,10 +310,13 @@ public class WM_WS_E {
 
     private static void bucleTemporizador() {
         while (true) {
-            dormir(1000);
+            // Se comprueba cada 100 ms y cada segundo cuenta desde que se abrio la valvula: con un sleep(1000)
+            // fijo el primer "segundo" podia durar casi 0 y un riego de N s duraba en realidad N-1.
+            dormir(100);
             boolean fin = false;
             synchronized (LOCK) {
                 if (!regando) continue;
+                if (System.currentTimeMillis() - inicioRiego < (segundos + 1) * 1000L) continue;
                 segundos++;
                 volumen += caudal / 60.0;
                 guardarRiego();
@@ -283,6 +390,10 @@ public class WM_WS_E {
      * a Kafka (hasta 8 s): detenerRiego() lo necesita estando dentro del LOCK del riego.
      */
     private static void reenviarPendientes() {
+        KafkaProducer<String, String> prod = productor;
+        if (prod == null) return;   // broker aun no accesible: el hilo "pendientes" lo reintentara
+        String k = clave;
+        if (k == null) return;      // sin clave no se puede cifrar: se enviaran cuando el monitor la entregue
         synchronized (LOCK_ENVIO) {
             List<String> lineas;
             synchronized (LOCK_PENDIENTES) {
@@ -298,8 +409,12 @@ public class WM_WS_E {
             for (String l : lineas) {
                 if (!l.isBlank()) {
                     try {
-                        productor.send(new ProducerRecord<>(T_EVENTOS, l.split("#")[1], l)).get(8, TimeUnit.SECONDS);
-                        log(CIAN + "Resumen final del riego enviado a WM_Central: " + l);
+                        String ws = l.split("#")[1];
+                        prod.send(new ProducerRecord<>(T_EVENTOS, ws, Seguridad.sobre(ws, k, l))).get(8, TimeUnit.SECONDS);
+                        log(CIAN + "Resumen final del riego enviado (cifrado) a WM_Central: " + l);
+                    } catch (GeneralSecurityException e) {
+                        log(ROJO + "No se pudo cifrar el resumen: " + e.getMessage());
+                        break;
                     } catch (Exception e) {
                         log(ROJO + "No se pudo enviar el resumen (Kafka inaccesible). Se reintentara.");
                         break;
@@ -362,6 +477,11 @@ public class WM_WS_E {
         }
         if ("SIN_CENTRAL".equals(estadoCentral)) { log(ROJO + "Imposible conectar con WM_Central: no se admiten riegos."); return; }
         if ("BLOQUEADA".equals(estadoCentral)) { log(AMARILLO + "Estacion Out of Service."); return; }
+        if ("ALERTA_CLIMA".equals(estadoCentral)) { log(AMARILLO + "Alerta climatica: estacion fuera de servicio."); return; }
+        if (clave == null || "REVOCADA".equals(estadoCentral) || "NO_AUTENTICADA".equals(estadoCentral)) {
+            log(ROJO + "Estacion sin clave de cifrado (monitor sin autenticar o claves revocadas): no se admiten riegos.");
+            return;
+        }
         if (fuga) { log(ROJO + "Hay una fuga: imposible regar."); return; }
         synchronized (LOCK) { if (regando) { log("Ya se esta regando."); return; } }
         if (segTxt == null) {
@@ -393,7 +513,8 @@ public class WM_WS_E {
     private static void imprimirEstado() {
         synchronized (LOCK) {
             System.out.println(NEGRITA + "Estado " + idWS + RST + ": monitor=" + (monitorOk ? "OK" : "CAIDO")
-                    + " | central=" + estadoCentral + " | fuga=" + (fuga ? "SI" : "NO")
+                    + " | central=" + estadoCentral + " | clave=" + (clave != null ? Seguridad.huella(clave) : "SIN CLAVE")
+                    + " | fuga=" + (fuga ? "SI" : "NO")
                     + " | " + (regando ? "REGANDO " + segundos + "/" + (objetivo == 0 ? "∞" : objetivo) + " s, " + fmt(volumen) + " L, op " + operario
                     : "valvula cerrada"));
         }
@@ -401,11 +522,30 @@ public class WM_WS_E {
 
     // ------------------------------------------------------------------ utilidades
 
+    /** Envia un mensaje a la Central CIFRADO con la clave de la WS (sin clave no se envia). */
     static void enviar(String topic, String valor) {
-        String key = idWS == null ? "?" : idWS;
+        String key = idWS;
+        String k = clave;
+        if (key == null || k == null) {
+            long ahora = System.currentTimeMillis();
+            if (ahora - avisoSinClave > 10_000) {   // la telemetria llega cada segundo: avisar solo de vez en cuando
+                avisoSinClave = ahora;
+                log(ROJO + "Sin clave de cifrado: los mensajes para WM_Central NO se envian (" + valor.split("#")[0] + ")");
+            }
+            return;
+        }
+        String sobre;
+        try {
+            sobre = Seguridad.sobre(key, k, valor);
+        } catch (GeneralSecurityException e) {
+            log(ROJO + "Error de cifrado: " + e.getMessage());
+            return;
+        }
         envios.execute(() -> {
+            KafkaProducer<String, String> p = productor;
+            if (p == null) { log(ROJO + "Kafka inaccesible: mensaje no enviado"); return; }
             try {
-                productor.send(new ProducerRecord<>(topic, key, valor));
+                p.send(new ProducerRecord<>(topic, key, sobre));
             } catch (Exception e) {
                 log(ROJO + "Kafka inaccesible: " + e.getMessage());
             }

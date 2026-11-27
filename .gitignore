@@ -1,6 +1,10 @@
 /.vs
 *.class
 datos_ws/
+# Release 2: la BD del Registry guarda hashes de credenciales y el log de auditoria es local
+registry.db
+auditoria.log
+datos/
 *.db-wal
 *.db-shm
 /info

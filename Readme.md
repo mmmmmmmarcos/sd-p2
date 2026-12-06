@@ -151,6 +151,17 @@ Prueba completa en local del 04/12/2026 (`.\wm.ps1 local` + monitor y engine con
 - Front en Edge (captura), 60 peticiones simultáneas al Front y a la API, `.\wm.ps1 ws` abriendo sus dos ventanas.
 - Arreglado: WM_Registry tardaba ~8 s por petición (DNS inverso de `HttpsServer`) y el monitor daba `Read timed out`.
   Ahora la JVM del Registry arranca con `-Djdk.net.hosts.file=/etc/hosts` (ver `Dockerfile`).
+- Arreglado (06/12/2026): un operario **nuevo** lanzado con fichero (`.\wm.ps1 fo FO-09 peticiones.txt`) acababa cada
+  servicio en "sin respuesta (timeout)". Su grupo de Kafka no tenía offset guardado (`latest`) y el fichero empezaba
+  antes de que Kafka le asignara la partición, así que las respuestas de la Central se perdían. Ahora WM_FO espera a
+  tener la partición asignada antes de enviar nada.
+
+Prueba completa en local del 06/12/2026 tras unir la rama de Álvaro (Central en el puerto 18080 con
+`PUERTO_LOCAL_CENTRAL`): alta automática y autenticación TLS 1.3; riego desde el engine; fichero de 2 peticiones de un
+operario nuevo (autorizado, telemetría y resumen); `K` + riego → `CIFRADO_KO` auditado y `K` otra vez → normal;
+helada `SIM:-3` durante un riego de 15 s → el riego termina con normalidad, WS fuera de servicio, y `SIM:15` → alerta
+cancelada y WS activa; revocación por la API → fuera de servicio → `A` en el monitor → disponible; token caducable con
+`WM_TOKEN_MINUTOS=1` (caduca, se renueva y la credencial antigua deja de valer).
 
 **No probado todavía:** despliegue real en Railway (el despliegue anterior ya no existe: la API devuelve
 "Application not found"), consulta real a OpenWeather (no hay API key) y prueba con dos PCs del laboratorio.
@@ -161,5 +172,5 @@ Prueba completa en local del 04/12/2026 (`.\wm.ps1 local` + monitor y engine con
 - Poner en Railway `WM_TOKEN_ADMIN` (servicios `central` y `registry`) y `WM_TOKEN_CLIMA` (`central`) con los mismos
   valores que `lab.env`. Si la Central o el Registry arrancan con los valores por defecto, lo avisan en su log.
 - Conseguir la API key gratuita de OpenWeather y ponerla en `lab.env` (`OPENWEATHER_KEY`).
-- Memoria de prácticas: portada, descripción de componentes, guía de despliegue paso a paso y capturas. Si se usan
-  asistentes de IA, incluir los prompts (ver `prompts/prompts.txt`).
+- Memoria de prácticas: borrador en `memoria/Memoria.md`. Faltan la portada con los datos de los dos, las capturas
+  (lista en la sección 7) y pasarla a Word/PDF. Los prompts están en `prompts/prompts.txt`.

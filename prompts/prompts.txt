@@ -44,3 +44,6 @@ PROMPTS DE IA UTILIZADOS - Practica WaterManagement (SD 26/27)
 37. al subir kafka a aws me crashea pq se come la ram de la t2.micro. si le meto KAFKA_HEAP_OPTS="-Xmx512M" en el run de docker se soluciona el out of memory
 38. hola ponme comentarios al principio de los archic¡vos que sirvan como resumen de lo que hace cada uno, para q el profe se entere de q hace cada clase y no tenga q leer todo el codigo
 
+39. tienes el enunciado y el repositorio ahi, m da problemas juntarlo mira a ver si arreglas los problemas juntando y lo pones fino del todo cuando acabes sube un push con un texto que diga "parte arreglada"
+40. falta algo por hacer?
+41. haz lo que puedas y lo que tenga q hacer Alvaro ponmelo en un mensaje

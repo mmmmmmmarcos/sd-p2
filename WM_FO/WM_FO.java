@@ -7,6 +7,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -40,6 +41,8 @@ public class WM_FO {
     static final String IP = ipLocal();
     /** true cuando esta ventana ya se ha unido al grupo Kafka del operario (tras comprobar duplicados). */
     static volatile boolean unido = false;
+    /** true cuando Kafka ya ha asignado la particion de notificaciones (antes, las respuestas se perderian). */
+    static volatile boolean escuchando = false;
     static volatile KafkaProducer<String, String> productor;   // null hasta que el broker sea accesible
     static final long inicio = System.currentTimeMillis();
     static volatile long ultimoLatido = 0;
@@ -90,6 +93,10 @@ public class WM_FO {
         // Solo despues de comprobar que no hay otra ventana con este ID nos unimos al grupo del operario
         unido = true;
         hilo("kafka", () -> bucleConsumidor(broker));
+        // Un operario nuevo no tiene offset guardado ("latest"): hasta que Kafka le asigna la particion, las
+        // respuestas de la Central se perderian y el fichero acabaria en timeout. Se espera a estar escuchando.
+        for (int i = 0; i < 300 && !escuchando; i++) dormir(100);
+        if (!escuchando) log(AMARILLO + "Aun no se reciben notificaciones de Kafka: las primeras respuestas podrian perderse.");
         if (!centralOk) log(ROJO + NEGRITA + "Imposible conectar con WM_Central. Se seguira intentando.");
 
         if (fichero != null) ejecutarFichero(fichero);
@@ -105,7 +112,13 @@ public class WM_FO {
         while (true) {
             try (KafkaConsumer<String, String> c = new KafkaConsumer<>(p)) {
                 ultimoError = null;
-                c.subscribe(List.of(T_NOTIF));
+                c.subscribe(List.of(T_NOTIF), new ConsumerRebalanceListener() {
+                    public void onPartitionsRevoked(Collection<TopicPartition> parts) { }
+                    public void onPartitionsAssigned(Collection<TopicPartition> parts) {
+                        for (TopicPartition tp : parts) c.position(tp);   // fija ya el offset de inicio ("latest")
+                        escuchando = true;
+                    }
+                });
                 while (true) {
                     for (ConsumerRecord<String, String> r : c.poll(Duration.ofMillis(500))) {
                         if (idOperario.equals(r.key())) {

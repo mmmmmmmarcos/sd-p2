@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
  * Cada trama recibida se confirma con un byte <ACK> (0x06) si el LRC es correcto
  * o <NACK> (0x15) si no lo es. Ante un NACK el emisor reintenta (max. 3 veces).
  *
- * (Este fichero es identico en WM_WS y WM_Central porque ambos hablan el mismo protocolo.)
+ * (Este fichero es identico en WM_Central y WM_WS porque ambos hablan el mismo protocolo.)
  */
 public final class Protocolo {
     public static final int STX = 0x02;

@@ -172,8 +172,9 @@ switch ($Accion.ToLower()) {
         Write-Host "Contenedores wm-* parados." -ForegroundColor Yellow
     }
     "local" {
-        docker compose -f (Join-Path $Raiz "docker-compose.yml") up -d --build
-        Write-Host "Parte cloud en local: Front http://localhost:3000 | API http://localhost:8000 | Central host.docker.internal:8080 (TLS) | Registry host.docker.internal:8443 | Kafka host.docker.internal:9092" -ForegroundColor Green
+        docker compose -f (Join-Path $Raiz "docker-compose.yml") --env-file (Join-Path $Raiz "lab.env") up -d --build
+        $pc = (Leer-Config).PUERTO_LOCAL_CENTRAL; if (-not $pc) { $pc = "8080" }
+        Write-Host "Parte cloud en local: Front http://localhost:3000 | API http://localhost:8000 | Central host.docker.internal:$pc (TLS) | Registry host.docker.internal:8443 | Kafka host.docker.internal:9092" -ForegroundColor Green
     }
     "panel" { Start-Process (Leer-Config).FRONT }
     default { Get-Content $PSCommandPath -TotalCount 27 | Select-Object -Skip 1 | Out-Host }

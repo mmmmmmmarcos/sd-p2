@@ -47,6 +47,8 @@ public class ApiCentral {
     public static void arrancar(int puerto) throws IOException {
         tokenAdmin = Seguridad.env("WM_TOKEN_ADMIN", "admin-sd2627");
         tokenClima = Seguridad.env("WM_TOKEN_CLIMA", "clima-sd2627");
+        if (tokenAdmin.equals("admin-sd2627") || tokenClima.equals("clima-sd2627"))
+            WM_Central.log("[API] AVISO: WM_TOKEN_ADMIN / WM_TOKEN_CLIMA tienen el valor por defecto. Definelos como variables de entorno.");
         HttpServer srv = HttpServer.create(new InetSocketAddress(puerto), 0);
         srv.setExecutor(Executors.newFixedThreadPool(8));
         srv.createContext("/", ApiCentral::atender);
@@ -117,7 +119,8 @@ public class ApiCentral {
                 if (!"PUT".equals(metodo)) return error(405, "Metodo no permitido");
                 if (!autorizado(ex, true)) return error(401, "Token de WM_W no valido (cabecera X-WM-Token)");
                 Map<String, Object> inf = cuerpo(ex);
-                if (!WM_Central.informeClima(id, Json.str(inf, "ciudad", ""), Json.num(inf, "temperatura"), Json.str(inf, "descripcion", "")))
+                if (!WM_Central.informeClima(id, Json.str(inf, "ciudad", ""), Json.num(inf, "temperatura"), Json.str(inf, "descripcion", ""),
+                        Json.str(inf, "error", ""), ip(ex)))
                     return error(404, "La WS " + id + " no existe");
                 return ok(Json.mapa("ok", true));
             case "alertas":

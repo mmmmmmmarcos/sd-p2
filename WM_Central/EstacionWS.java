@@ -59,6 +59,7 @@ public class EstacionWS {
     String descClima = "";
     Double temperatura;
     long climaRecibido;            // ms del ultimo informe de clima (0 = nunca)
+    String errorClima = "";        // error de WM_W al consultar OpenWeather ("" = sin error)
 
     EstacionWS(String id, String ubicacion) {
         this.id = id;

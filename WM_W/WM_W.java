@@ -114,6 +114,12 @@ public class WM_W {
             Clima c = cache.computeIfAbsent(ciudad, WM_W::consultar);
             if (c.error != null) {
                 mostrar(id, ROJO + id + " (" + ciudad + "): " + c.error);
+                try {   // la Central y el Front muestran que no hay acceso al clima de esta WS
+                    peticion("PUT", api + "/api/clima/" + id, Json.texto(Json.mapa("ciudad", ciudad, "error", c.error)));
+                } catch (IOException e) {
+                    log(ROJO + "Error notificando a API_Central: " + e.getMessage());
+                    return;
+                }
                 continue;   // sin datos fiables no se cambia el estado de la alerta
             }
             try {

@@ -59,6 +59,6 @@ case "$accion" in
   caer) docker kill "$1" >/dev/null && echo "Contenedor $1 parado de golpe (crash simulado)" ;;
   estado) docker ps --filter name=wm- --format 'table {{.Names}}\t{{.Status}}' ;;
   parar) ids=$(docker ps -aq --filter name=wm-); [ -n "$ids" ] && docker rm -f $ids >/dev/null; echo "Parados" ;;
-  local) docker compose -f "$RAIZ/docker-compose.yml" up -d --build ;;
+  local) docker compose -f "$RAIZ/docker-compose.yml" --env-file "$RAIZ/lab.env" up -d --build ;;
   *) sed -n '2,12p' "$0" ;;
 esac

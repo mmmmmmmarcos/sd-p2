@@ -29,6 +29,7 @@ COPY WM_FO/peticiones.txt WM_W/ciudades.txt ./
 #   WM_SERVICIO      central | registry
 #   WM_REGISTRY      URL de WM_Registry vista desde la Central (red privada de Railway)
 #   WM_TOKEN_ADMIN / WM_TOKEN_CLIMA / WM_KEYSTORE_PASS: secretos (CAMBIARLOS en Railway)
+#   WM_TOKEN_MINUTOS (registry): minutos que dura cada credencial de una WS (token caducable, 60 por defecto)
 ENV WM_SERVICIO=central \
     PUERTO_SOCKET=8080 \
     KAFKA_BROKER=kafka.railway.internal:29092 \
@@ -40,4 +41,6 @@ ENV WM_SERVICIO=central \
     TZ=Europe/Madrid
 
 EXPOSE 8080 8000 8443
-CMD ["sh", "-c", "if [ \"$WM_SERVICIO\" = registry ]; then exec java -cp 'lib/*:clases/registry' WM_Registry $PUERTO_REGISTRY $DB_REGISTRY; else exec java -cp 'lib/*:clases/central' WM_Central $PUERTO_SOCKET $KAFKA_BROKER $PORT $DB_PATH $WM_REGISTRY; fi"]
+# WM_Registry: -Djdk.net.hosts.file=/etc/hosts evita la resolucion DNS inversa que HttpsServer hace de la IP de cada
+# cliente (en Docker Desktop / proxies tarda ~8 s por peticion y el monitor daba "Read timed out").
+CMD ["sh", "-c", "if [ \"$WM_SERVICIO\" = registry ]; then exec java -Djdk.net.hosts.file=/etc/hosts -cp 'lib/*:clases/registry' WM_Registry $PUERTO_REGISTRY $DB_REGISTRY; else exec java -cp 'lib/*:clases/central' WM_Central $PUERTO_SOCKET $KAFKA_BROKER $PORT $DB_PATH $WM_REGISTRY; fi"]

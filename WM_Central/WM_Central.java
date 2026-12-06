@@ -171,8 +171,9 @@ public class WM_Central {
                 auditar(Auditoria.ERROR, "AUTH_TEMPORAL", id, origen, "No se puede autenticar a " + id + ": " + motivo);
                 return "TEMPORAL#" + motivo;
             }
-            auditar(Auditoria.AVISO, "AUTH_KO", id, origen, "Autenticacion DENEGADA a " + id + ": " + motivo);
-            return "KO#" + motivo;
+            boolean caducada = Json.bool(v, "caducada");
+            auditar(Auditoria.AVISO, caducada ? "TOKEN_CADUCADO" : "AUTH_KO", id, origen, "Autenticacion DENEGADA a " + id + ": " + motivo);
+            return "KO#" + motivo.replace('#', ' ');
         }
         synchronized (LOCK) {
             EstacionWS e = estaciones.get(id);
@@ -211,7 +212,8 @@ public class WM_Central {
             }
             actualizar(e);
             auditar(Auditoria.INFO, "AUTH_OK", id, origen, id + " (" + e.ubicacion
-                    + ") autenticada con sus credenciales de WM_Registry. Token: " + Seguridad.huella(e.clave));
+                    + ") autenticada con sus credenciales de WM_Registry" + (Json.str(v, "caduca", "").isEmpty() ? ""
+                    : " (credencial valida hasta " + Json.str(v, "caduca", "") + ")") + ". Token: " + Seguridad.huella(e.clave));
             return "OK#" + e.estadoParaMonitor() + "#" + e.clave;
         }
     }
@@ -360,15 +362,31 @@ public class WM_Central {
     }
 
     /** Informe periodico de clima de WM_W para el panel. false si la WS no existe. */
-    static boolean informeClima(String id, String ciudad, Double temp, String descripcion) {
+    /**
+     * Informe de clima de WM_W para una WS. Si WM_W no ha podido consultar OpenWeather manda "error": se muestra en
+     * el panel y se audita una vez (y otra cuando se recupera), sin tocar la alerta climatica.
+     */
+    static boolean informeClima(String id, String ciudad, Double temp, String descripcion, String error, String ip) {
         synchronized (LOCK) {
             EstacionWS e = estaciones.get(id);
             if (e == null) return false;
             ultimoContactoClima = System.currentTimeMillis();
             e.ciudad = limpiar(ciudad == null ? "" : ciudad);
-            e.temperatura = temp;
-            e.descClima = limpiar(descripcion == null ? "" : descripcion);
             e.climaRecibido = System.currentTimeMillis();
+            String err = limpiar(error == null ? "" : error);
+            if (!err.isEmpty()) {
+                e.temperatura = null;
+                e.descClima = "Imposible acceder al clima: " + err;
+                if (!err.equals(e.errorClima))
+                    auditar(Auditoria.ERROR, "CLIMA_KO", "WM_W", ip, id + " (" + e.ciudad + "): Imposible acceder al clima. "
+                            + "Conexion con OpenWeather no disponible: " + err);
+            } else {
+                if (!e.errorClima.isEmpty())
+                    auditar(Auditoria.INFO, "CLIMA_OK", "WM_W", ip, id + " (" + e.ciudad + "): conexion con OpenWeather restablecida");
+                e.temperatura = temp;
+                e.descClima = limpiar(descripcion == null ? "" : descripcion);
+            }
+            e.errorClima = err;
             return true;
         }
     }

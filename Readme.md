@@ -29,7 +29,9 @@ con `Protocolo.java` y `KafkaUtil.java` en la Release 1.
 2. **Autenticación.** WM_Registry devuelve a la WS una credencial aleatoria de 192 bits, **una sola vez**, y en su
    base de datos solo guarda el hash PBKDF2-HMAC-SHA256 (20 000 iteraciones, sal aleatoria). WM_Central no guarda
    credenciales: en cada `AUTH` consulta a WM_Registry (`POST /api/autenticacion`). Una WS sin alta no puede
-   autenticarse.
+   autenticarse. **Token caducable:** cada credencial vale `WM_TOKEN_MINUTOS` minutos (60 por defecto, variable del
+   servicio `registry`). Caducada, la Central deniega el `AUTH` (`TOKEN_CADUCADO`) y el monitor la renueva solo en el
+   Registry (`PUT /api/registro/{id}` presentando la anterior, que se rota) y se vuelve a autenticar.
 3. **Cifrado simétrico por WS.** Tras autenticarse, WM_Central genera una clave AES-256 **única por WS** y la
    entrega al monitor, que se la pasa al engine. Todos los mensajes de Kafka entre la Central y la WS van en
    AES-256-GCM dentro de un sobre `CIF#idWS#base64(IV|cifrado|etiqueta)`. GCM autentica el mensaje (un MITM no puede
@@ -52,7 +54,7 @@ Un proyecto con cuatro servicios, cada uno con su `RAILWAY_DOCKERFILE_PATH`:
 | Servicio | Dockerfile | Red / dominio | Variables |
 |---|---|---|---|
 | `kafka` | `kafka/Dockerfile` | TCP Proxy → 9092, volumen en `/var/lib/kafka/data` | `KAFKA_HEAP_OPTS=-Xmx512M -Xms256M` |
-| `registry` | `Dockerfile` | TCP Proxy → 8443, volumen en `/data` | `WM_SERVICIO=registry`, `WM_TOKEN_ADMIN` |
+| `registry` | `Dockerfile` | TCP Proxy → 8443, volumen en `/data` | `WM_SERVICIO=registry`, `WM_TOKEN_ADMIN`, `WM_TOKEN_MINUTOS` (opcional, 60) |
 | `central` | `Dockerfile` | TCP Proxy → 8080 (sockets) y dominio público → 8000 (API) | `KAFKA_BROKER`, `WM_REGISTRY=https://registry.railway.internal:8443`, `WM_TOKEN_ADMIN`, `WM_TOKEN_CLIMA`, volumen en `/data` |
 | `front` | `WM_Front/Dockerfile` | dominio público → 3000 | `API_CENTRAL_URL=https://<central>.up.railway.app` |
 
@@ -77,6 +79,11 @@ Después de crear los servicios, copiar en `lab.env` las direcciones TCP Proxy y
 
 Comandos del monitor: `R` alta · `A` autenticar (obtener claves nuevas tras una revocación) · `B` baja · `C` consultar
 registro · `E` estado.
+
+Comandos del engine: `R [seg]` pedir riego (`R INF` sin límite) · `P` parar · `F` simular fuga / repararla ·
+`K` alterar / restaurar la clave **solo en el engine** (prueba de "clave cambiada en un extremo": la Central audita
+`CIFRADO_KO`, el engine descarta las órdenes y el Front lo muestra; al pulsar `K` otra vez todo vuelve a funcionar) ·
+`E` estado.
 
 ### 3. Pruebas en casa
 
@@ -128,12 +135,31 @@ Probado en local con Docker (Kafka + WM_Registry + WM_Central + WM_WS_M + WM_WS_
 - Front: servidor Node arranca, sirve la página y `config.js`, bloquea `../` (403) y el script de la página es sintácticamente válido.
 - WM_W: fichero de ciudades con BOM (Bloc de notas/PowerShell) se lee bien.
 
-**No probado todavía:** despliegue real en Railway, consulta real a OpenWeather (no hay API key), prueba con dos PCs
-del laboratorio, la opción `A`/`B`/`C` del menú del monitor desde terminal interactiva, y el Front visto en un navegador.
+Prueba completa en local del 04/12/2026 (`.\wm.ps1 local` + monitor y engine con su menú):
+
+- Menú del monitor: `A` sin alta (denegada), `R` alta, `C` consulta, `E` estado, `A` tras revocación (clave nueva), `B` baja.
+- Riego pedido desde el engine (`R 5`, `R INF` + `P`), fuga `F`, y riego pedido por API_Central.
+- WM_W con `SIM:-3` → alerta, riego cerrado como `ALERTA_CLIMA`, WS fuera de servicio; cambio de `ciudades.txt` en caliente → alerta cancelada y WS restaurada.
+- Caídas: Registry + WM_W + Front a la vez (se sigue regando), reinicio de WM_Central (monitores, operario y claves
+  se recuperan solos), Kafka, engine (`.\wm.ps1 caer`) y monitor (al relanzarlo reutiliza su credencial).
+- WM_W con API key falsa: `CLIMA_KO` en la Central, la auditoría y el Front; `CLIMA_OK` al recuperarse.
+- Opción `K` del engine (clave alterada en un solo extremo) y recuperación.
+- Token caducable (con `WM_TOKEN_MINUTOS=1`): la Central deniega con `TOKEN_CADUCADO`, el monitor renueva y se re-autentica.
+- Release 1: riego a todas las WS, bloquear durante un riego, activar, fuga durante un riego, varios operarios a la vez.
+- Kafka escuchado en bruto: todo lo que va entre la Central y las WS viaja como `CIF#...`; solo `estado-red`
+  (lo leen los operarios) va en claro.
+- Front en Edge (captura), 60 peticiones simultáneas al Front y a la API, `.\wm.ps1 ws` abriendo sus dos ventanas.
+- Arreglado: WM_Registry tardaba ~8 s por petición (DNS inverso de `HttpsServer`) y el monitor daba `Read timed out`.
+  Ahora la JVM del Registry arranca con `-Djdk.net.hosts.file=/etc/hosts` (ver `Dockerfile`).
+
+**No probado todavía:** despliegue real en Railway (el despliegue anterior ya no existe: la API devuelve
+"Application not found"), consulta real a OpenWeather (no hay API key) y prueba con dos PCs del laboratorio.
 
 ## Pendiente
 
 - Crear en Railway los servicios `registry` y `front` y rellenar `REGISTRY` y `FRONT` en `lab.env`.
+- Poner en Railway `WM_TOKEN_ADMIN` (servicios `central` y `registry`) y `WM_TOKEN_CLIMA` (`central`) con los mismos
+  valores que `lab.env`. Si la Central o el Registry arrancan con los valores por defecto, lo avisan en su log.
 - Conseguir la API key gratuita de OpenWeather y ponerla en `lab.env` (`OPENWEATHER_KEY`).
 - Memoria de prácticas: portada, descripción de componentes, guía de despliegue paso a paso y capturas. Si se usan
   asistentes de IA, incluir los prompts (ver `prompts/prompts.txt`).

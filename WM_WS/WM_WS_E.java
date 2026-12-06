@@ -45,6 +45,8 @@ public class WM_WS_E {
     static volatile boolean fuga = false;
     /** Clave AES (Base64) de esta WS, recibida del monitor. null = sin clave: no se puede hablar con la Central. */
     static volatile String clave = null;
+    /** Prueba de la correccion (opcion K): el engine usa una copia ALTERADA de su clave; la de la Central no cambia. */
+    static volatile boolean claveAlterada = false;
     static volatile long avisoSinClave = 0;
 
     // Riego en curso (protegido por LOCK). 'regando' es volatile para que el hilo del monitor pueda
@@ -257,7 +259,7 @@ public class WM_WS_E {
             return null;
         }
         if (!idWS.equals(sobre[0])) return null;   // orden para otra estacion
-        String k = clave;
+        String k = claveUso();
         if (k == null) {
             log(AMARILLO + "Orden de WM_Central descartada: el engine no tiene clave de cifrado (monitor sin autenticar)");
             return null;
@@ -392,7 +394,7 @@ public class WM_WS_E {
     private static void reenviarPendientes() {
         KafkaProducer<String, String> prod = productor;
         if (prod == null) return;   // broker aun no accesible: el hilo "pendientes" lo reintentara
-        String k = clave;
+        String k = claveUso();
         if (k == null) return;      // sin clave no se puede cifrar: se enviaran cuando el monitor la entregue
         synchronized (LOCK_ENVIO) {
             List<String> lineas;
@@ -461,6 +463,12 @@ public class WM_WS_E {
                         log(VERDE + NEGRITA + "Fuga REPARADA: el engine vuelve a responder OK");
                     }
                     break;
+                case "K":
+                    claveAlterada = !claveAlterada;
+                    if (claveAlterada) log(ROJO + NEGRITA + "CLAVE ALTERADA en el engine (solo en este extremo): los mensajes con "
+                            + "WM_Central dejaran de entenderse. Pulsa K otra vez para restaurarla.");
+                    else log(VERDE + NEGRITA + "Clave RESTAURADA en el engine: la comunicacion cifrada con WM_Central vuelve a funcionar.");
+                    break;
                 case "E": imprimirEstado(); break;
                 case "": break;
                 default: imprimirMenu();
@@ -506,6 +514,7 @@ public class WM_WS_E {
         System.out.println(" R [seg]  Solicitar riego desde la estacion (R INF = sin limite, se para con P)");
         System.out.println(" P        Parar el riego en curso");
         System.out.println(" F        Simular FUGA / reparar (el engine responde KO al monitor)");
+        System.out.println(" K        Alterar / restaurar la clave de cifrado SOLO en el engine (prueba de clave incorrecta)");
         System.out.println(" E        Ver estado");
         System.out.println("(escribe la letra y pulsa Enter)");
     }
@@ -513,7 +522,7 @@ public class WM_WS_E {
     private static void imprimirEstado() {
         synchronized (LOCK) {
             System.out.println(NEGRITA + "Estado " + idWS + RST + ": monitor=" + (monitorOk ? "OK" : "CAIDO")
-                    + " | central=" + estadoCentral + " | clave=" + (clave != null ? Seguridad.huella(clave) : "SIN CLAVE")
+                    + " | central=" + estadoCentral + " | clave=" + (clave != null ? Seguridad.huella(clave) + (claveAlterada ? " (ALTERADA con K)" : "") : "SIN CLAVE")
                     + " | fuga=" + (fuga ? "SI" : "NO")
                     + " | " + (regando ? "REGANDO " + segundos + "/" + (objetivo == 0 ? "∞" : objetivo) + " s, " + fmt(volumen) + " L, op " + operario
                     : "valvula cerrada"));
@@ -522,10 +531,19 @@ public class WM_WS_E {
 
     // ------------------------------------------------------------------ utilidades
 
+    /** Clave con la que el engine cifra/descifra: la recibida del monitor, o una copia alterada si se pulso K. */
+    static String claveUso() {
+        String k = clave;
+        if (k == null || !claveAlterada) return k;
+        byte[] b = java.util.Base64.getDecoder().decode(k);
+        b[0] ^= 0x5A;   // un solo byte distinto basta para que AES-GCM rechace los mensajes
+        return java.util.Base64.getEncoder().encodeToString(b);
+    }
+
     /** Envia un mensaje a la Central CIFRADO con la clave de la WS (sin clave no se envia). */
     static void enviar(String topic, String valor) {
         String key = idWS;
-        String k = clave;
+        String k = claveUso();
         if (key == null || k == null) {
             long ahora = System.currentTimeMillis();
             if (ahora - avisoSinClave > 10_000) {   // la telemetria llega cada segundo: avisar solo de vez en cuando

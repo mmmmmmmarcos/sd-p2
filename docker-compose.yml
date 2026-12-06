@@ -2,7 +2,8 @@
 # PRUEBAS EN CASA: levanta la "parte cloud" en local (Kafka + WM_Registry + WM_Central/API_Central + Front).
 # En la correccion esta parte esta en Railway; este fichero es solo para probar.
 #
-#   docker compose up -d --build        (o .\wm.ps1 local)
+#   docker compose --env-file lab.env up -d --build        (o .\wm.ps1 local)
+#   Los tokens (WM_TOKEN_ADMIN / WM_TOKEN_CLIMA) y el puerto local de la Central salen de lab.env.
 #   Front (panel web):    http://localhost:3000
 #   API_Central:          http://localhost:8000/api/estaciones
 #   Central (monitores):  host.docker.internal:8080   (TLS)
@@ -32,6 +33,8 @@ services:
       WM_SERVICIO: registry
       PUERTO_REGISTRY: "8443"
       DB_REGISTRY: /data/registry.db
+      WM_TOKEN_ADMIN: ${WM_TOKEN_ADMIN:-}
+      WM_TOKEN_MINUTOS: ${WM_TOKEN_MINUTOS:-60}
     ports:
       - "8443:8443"
     volumes:
@@ -50,8 +53,10 @@ services:
       PORT: "8000"
       DB_PATH: /data/riego_sd.db
       WM_REGISTRY: https://registry:8443
+      WM_TOKEN_ADMIN: ${WM_TOKEN_ADMIN:-}
+      WM_TOKEN_CLIMA: ${WM_TOKEN_CLIMA:-}
     ports:
-      - "8080:8080"
+      - "${PUERTO_LOCAL_CENTRAL:-8080}:8080"
       - "8000:8000"
     volumes:
       - central-datos:/data

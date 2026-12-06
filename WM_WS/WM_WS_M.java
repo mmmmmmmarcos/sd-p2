@@ -26,6 +26,8 @@ import javax.net.ssl.SSLSocket;
  *                  revocacion de claves ("restaurar claves" en la Central).
  *   B / C / E / S  Baja en WM_Registry / consultar el registro / ver estado / salir
  *
+ * Token caducable: la credencial de WM_Registry caduca (WM_TOKEN_MINUTOS en el Registry). Si la Central deniega por
+ * credencial CADUCADA, el monitor la renueva solo en WM_Registry y se vuelve a autenticar.
  * Hilo "central": socket TLS con WM_Central. AUTH#id#credencial -> recibe la clave AES de la WS. Despues envia
  *                 cada segundo HEALTH con la salud del engine CIFRADA con esa clave. Si la red cae, reintenta
  *                 cada 3 s con la misma credencial; si la Central DENIEGA o REVOCA las claves, espera a la opcion A.
@@ -183,7 +185,8 @@ public class WM_WS_M {
                 guardarCredencial(Json.str(m, "credencial", ""));
                 ubicacion = ubi;
                 log(VERDE + NEGRITA + ("201".equals(r[0]) ? "ALTA en WM_Registry correcta" : "Registro actualizado en WM_Registry")
-                        + ": " + idWS + " (" + ubi + "). Credencial recibida por el canal cifrado y guardada.");
+                        + ": " + idWS + " (" + ubi + "). Credencial recibida por el canal cifrado y guardada"
+                        + (Json.str(m, "caduca", "").isEmpty() ? "." : " (caduca: " + Json.str(m, "caduca", "") + ")."));
                 log(CIAN + "Autenticando en WM_Central con la nueva credencial...");
                 reautenticar();
             } else if ("409".equals(r[0])) {
@@ -194,6 +197,22 @@ public class WM_WS_M {
         } catch (IOException | RuntimeException e) {
             log(ROJO + NEGRITA + "Imposible conectar con WM_Registry: " + e.getMessage());
         }
+    }
+
+    /** Renueva una credencial caducada: PUT al Registry con la credencial anterior (se rota) y nueva autenticacion. */
+    private static void renovar() {
+        String ubi = ubicacion;
+        if (ubi == null || ubi.isEmpty()) {   // arrancado sin ubicacion: se toma la registrada
+            try {
+                String[] r = Seguridad.http(tls, "GET", urlRegistry + "/api/registro/" + idWS, null);
+                if ("200".equals(r[0])) ubi = Json.str(Json.objeto(r[1]), "ubicacion", null);
+            } catch (IOException | RuntimeException e) {
+                log(ROJO + NEGRITA + "WM_Registry no responde: no se puede renovar la credencial (" + e.getMessage() + ")");
+                return;
+            }
+        }
+        if (ubi == null || ubi.isEmpty()) { log(ROJO + "No se puede renovar: falta la ubicacion. Usa R <ubicacion>."); return; }
+        registrar(ubi);
     }
 
     private static void baja() {
@@ -221,7 +240,9 @@ public class WM_WS_M {
             Map<String, Object> m = Json.objeto(r[1]);
             if ("200".equals(r[0])) {
                 log(VERDE + "WM_Registry: " + idWS + " registrada | ubicacion: " + Json.str(m, "ubicacion", "?")
-                        + " | alta: " + Json.str(m, "fechaAlta", "?") + " | credencial local: " + (credencial != null ? "SI" : "NO"));
+                        + " | alta: " + Json.str(m, "fechaAlta", "?") + " | credencial local: " + (credencial != null ? "SI" : "NO")
+                        + (Json.str(m, "credencialCaduca", "").isEmpty() ? "" : " | caduca: " + Json.str(m, "credencialCaduca", "")
+                        + (Json.bool(m, "credencialCaducada") ? " (CADUCADA)" : "")));
             } else {
                 log(AMARILLO + "WM_Registry: " + Json.str(m, "error", r[0]) + " | credencial local: " + (credencial != null ? "SI" : "NO"));
             }
@@ -308,6 +329,12 @@ public class WM_WS_M {
                     clave = null;
                     estadoCentral = "NO_AUTENTICADA";
                     log(ROJO + NEGRITA + "AUTENTICACION DENEGADA por WM_Central: " + campo(r, 1));
+                    if (cred != null && r.toUpperCase().contains("CADUCADA")) {
+                        // Token caducado: se renueva en WM_Registry (presentando el anterior) y se vuelve a autenticar
+                        log(AMARILLO + NEGRITA + "Credencial CADUCADA: renovandola en WM_Registry...");
+                        hilo("renovar", WM_WS_M::renovar);
+                        continue;
+                    }
                     log(AMARILLO + (cred == null ? "Date de alta con la opcion R y la WS se autenticara sola."
                             : "Revisa tu registro (C) o vuelve a intentarlo con A."));
                     continue;
